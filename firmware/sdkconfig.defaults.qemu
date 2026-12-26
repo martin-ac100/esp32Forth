@@ -1,0 +1,5 @@
+# QEMU-only: console UART is GPIO 1 (TX) / 3 (RX) in QEMU's -nographic serial.
+# Hardware build (firmware/sdkconfig) keeps TXD=17 / RXD=16 for an external adapter.
+CONFIG_FORTH_UART_TXD=1
+CONFIG_FORTH_UART_RXD=3
+CONFIG_FREERTOS_UNIPROC=y

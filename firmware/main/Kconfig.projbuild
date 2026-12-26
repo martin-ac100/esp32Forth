@@ -1,0 +1,25 @@
+menu "Forth UART Configuration"
+
+config FORTH_UART_PORT
+    int "UART port number"
+    default 1
+    range 0 3
+
+config FORTH_UART_BAUD
+    int "UART baud rate"
+    default 115200
+
+config FORTH_UART_TXD
+    int "UART TX GPIO"
+    default 17
+
+config FORTH_UART_RXD
+    int "UART RX GPIO"
+    default 16
+
+config FORTH_RX_BUFFER
+    int "RX ring buffer size (bytes, power of two)"
+    default 256
+    range 16 4096
+
+endmenu
