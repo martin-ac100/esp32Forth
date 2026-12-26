@@ -7,10 +7,10 @@ is used only for FreeRTOS/UART plumbing.
 
 Status: the headless QEMU test battery passes **46/46 checks** plus five
 needles (`42`, `-7`, `123`, `32`, `hello`). Cooperative Forth multitasking
-(`MS`/`MS?`/`CREATE-TASK`/`ADD-TASK`) is implemented and verified manually
-in QEMU (two `10 MS` tasks advancing counters 21 → 42 across two 200 ms
-sleeps, semaphore gating, `PAUSE` inside `DO`/`LOOP`); there is no
-dedicated multitasking test battery yet.
+(`MS`/`MS?`/`CREATE-TASK`/`ADD-TASK`) is implemented and covered by
+`firmware/run_qemu_multitask.py` (**8/8 checks**, needles `5`, `7`, `2`,
+`3`, `45`): counter, priority, `50 MS` sequence, and semaphore tasks,
+plus a `DO`/`LOOP` task with `PAUSE` per iteration.
 
 ## Layout
 
@@ -21,6 +21,7 @@ dedicated multitasking test battery yet.
 | `firmware/main/uart_rx.c` / `uart_rx.h` / `ringbuf.h` | UART RX task feeding a 256-byte power-of-two ring buffer; binary semaphore wake-up for `KEY`. Echoes each accepted byte back on TX so REPL input is visible. Also `forth_ms()`/`forth_sleep_ms()` for the Forth scheduler. |
 | `firmware/forth/bootstrap.fs` | Boot-compiled Forth definitions (1171 bytes): `CREATE`, `VARIABLE`, `CONSTANT`, `IF`/`ELSE`/`THEN`, `DO`/`LOOP`/`+LOOP`, `NEGATE`, `U.`/`.`, `MIN`/`MAX`, `PAUSE`, `SET-PRIORITY`, `SET-SEM`, … |
 | `firmware/forth/tests.fs` | 65-line UART test battery: 46 checks that each emit `1`/`0`, plus needle prints. |
+| `firmware/forth/multitask_tests.fs` | 38-line multitasking battery: 8 checks (counters, priority order, `MS` sequence, semaphore gating, `DO`/`LOOP`+`PAUSE`) plus 5 numeric needles, run by `firmware/run_qemu_multitask.py`. |
 | `firmware/forth/bench.fs` | §7 benchmark: `BENCH` loop timed with `CYCLES`. |
 | `firmware/run_qemu_test.py` | Direct `qemu-system-xtensa` driver (bypasses `idf.py`, which is broken on this host). |
 | `threading-comparison.md` | Design study: token / subroutine / indirect / direct threading, with the locked indirect-threaded decision (§12). |
