@@ -23,3 +23,6 @@
 : 2DUP ( a b -- a b a b ) OVER OVER ;
 : MIN ( a b -- min ) 2DUP > IF SWAP DROP ELSE DROP THEN ;
 : MAX ( a b -- max ) 2DUP > IF DROP ELSE SWAP DROP THEN ;
+: PAUSE 0 MS ;
+: SET-PRIORITY ( task prio -- ) SWAP 12 + ! ;
+: SET-SEM ( task sem_addr -- ) SWAP 4 + ! ;

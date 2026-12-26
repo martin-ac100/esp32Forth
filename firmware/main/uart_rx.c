@@ -20,6 +20,10 @@ static void uart_rx_task(void *arg)
         for (int i = 0; i < len; i++) {
             if (ringbuf_push(&g_ringbuf, buf[i])) {
                 xSemaphoreGive(g_rx_sem);
+                /* REPL echo: echo the byte back on TX as it is received, so
+                   typed input is visible before the REPL consumes it.
+                   Only echo bytes accepted into the ring buffer. */
+                uart_write_bytes(CONFIG_FORTH_UART_PORT, &buf[i], 1);
             }
         }
     }
@@ -65,4 +69,22 @@ uint8_t uart_rx_get_key(void)
         xSemaphoreTake(g_rx_sem, portMAX_DELAY); /* block, no busy-spin */
     }
     return b;
+}
+
+/* Monotonic milliseconds for the Forth scheduler (MS? / MS). */
+uint32_t forth_ms(void)
+{
+    /* FreeRTOS tick counter: CONFIG_FREERTOS_HZ=100 -> 10 ms per tick. */
+    return (uint32_t)xTaskGetTickCount() * (1000U / CONFIG_FREERTOS_HZ);
+}
+
+/* Sleep the Forth FreeRTOS task for n ms (scheduler idle wait).
+   Yields when n == 0 instead of spinning. */
+void forth_sleep_ms(uint32_t ms)
+{
+    if (ms != 0) {
+        vTaskDelay(pdMS_TO_TICKS(ms));
+    } else {
+        taskYIELD();
+    }
 }

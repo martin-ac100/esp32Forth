@@ -14,3 +14,6 @@ void uart_rx_init(void);
 uint8_t uart_rx_get_key(void);
 /* Emit one byte on the UART. Used by Forth EMIT/CR/TYPE. */
 void forth_emit_c(uint8_t c);
+/* Monotonic milliseconds / idle sleep for the Forth scheduler (MS? / MS). */
+uint32_t forth_ms(void);
+void forth_sleep_ms(uint32_t ms);

@@ -27,20 +27,42 @@ next:
     blt a13, a7, .Ldiag_bad_ip
     l32r a3, .L_tib
     bgeu a13, a3, .Ldiag_bad_ip
-    /* DIAG: data SP (a9) must be in [ds_stack, ds_top] (ds_top = empty
-       stack, so equality is legal; only a9 > ds_top is bad). */
+    /* DIAG: data SP (a9) must be in the global stack [ds_stack, ds_top]
+       (ds_top = empty stack) or in the current task's private DS buffer
+       [TCB+24, TCB+152] (TCB+152 = empty). */
     l32r a7, .L_ds_top
     addi a7, a7, 4
     l32r a3, .L_ds_stack
-    blt a9, a3, .Ldiag_bad_ip
-    bgeu a9, a7, .Ldiag_bad_ip
-    /* DIAG: return SP (a10) must be in [rs_stack, rs_top] (rs_top = empty
-       return stack, so equality is legal). */
+    blt a9, a3, .Lds_tcb
+    bgeu a9, a7, .Lds_tcb
+    j .Lds_ok
+.Lds_tcb:
+    l32r a3, .L_cur_task
+    l32i a3, a3, 0
+    beqz a3, .Ldiag_bad_ip
+    addi a7, a3, 24
+    addi a4, a3, 156
+    blt a9, a7, .Ldiag_bad_ip
+    bgeu a9, a4, .Ldiag_bad_ip
+.Lds_ok:
+    /* DIAG: return SP (a10) must be in the global stack [rs_stack, rs_top]
+       (rs_top = empty) or in the current task's private RS buffer
+       [TCB+152, TCB+216] (TCB+216 = empty). */
     l32r a7, .L_rs_top
     addi a7, a7, 4
     l32r a3, .L_rs_stack
-    blt a10, a3, .Ldiag_bad_ip
-    bgeu a10, a7, .Ldiag_bad_ip
+    blt a10, a3, .Lrs_tcb
+    bgeu a10, a7, .Lrs_tcb
+    j .Lrs_ok
+.Lrs_tcb:
+    l32r a3, .L_cur_task
+    l32i a3, a3, 0
+    beqz a3, .Ldiag_bad_ip
+    addi a7, a3, 152
+    addi a4, a3, 220
+    blt a10, a7, .Ldiag_bad_ip
+    bgeu a10, a4, .Ldiag_bad_ip
+.Lrs_ok:
     l32i a2, a8, 0
     addi a8, a8, 4
     l32i a4, a2, 0
@@ -540,6 +562,240 @@ w_cycles:                    /* CYCLES ( -- n ) hardware cycle counter (ccount) 
     rsr a2, ccount
     addi a9, a9, -4
     s32i a2, a9, 0
+    j next
+
+/* ---------- cooperative multitasking (see ../forth_cooperative_multitasking_specification.md) ----------
+   TCB (54 cells, 216 bytes): +0 wake_at, +4 *semaphore, +8 *next_task,
+   +12 priority (lower = higher), +16 DSP, +20 RSP, +24..+151 DS buffer,
+   +152..+215 RS buffer. Stacks grow down; empty DS = TCB+152, empty RS = TCB+216.
+   Only IP/DSP/RSP switch; STATE/LATEST/HERE stay shared. Switches happen
+   only at dispatch boundaries (in MS), never inside a call8 C call. */
+
+/* MS? ( -- ms ) monotonic milliseconds via C forth_ms(). */
+    .align 4
+w_msq_cfa: .word w_msq
+w_msq:
+    l32r a7, .L_c_save
+    s32i a8, a7, 0
+    s32i a9, a7, 4
+    s32i a10, a7, 8
+    s32i a11, a7, 12
+    s32i a12, a7, 16
+    s32i a13, a7, 20
+    s32i a14, a7, 24
+    s32i a15, a7, 28
+    call8 forth_ms
+    addi a2, a10, 0          /* return value is in kernel a10 after call8 */
+    l32r a7, .L_c_save
+    l32i a8, a7, 0
+    l32i a9, a7, 4
+    l32i a10, a7, 8
+    l32i a11, a7, 12
+    l32i a12, a7, 16
+    l32i a13, a7, 20
+    l32i a14, a7, 24
+    l32i a15, a7, 28
+    addi a9, a9, -4
+    s32i a2, a9, 0
+    j next
+
+/* MS ( n -- ) suspend current task for n ms, then schedule the highest-
+   priority ready task. a9 points at TOS, so discarding n is addi a9,a9,4
+   and the saved DSP already points at the next TOS (no POP(TOS) on resume). */
+    .align 4
+w_ms_cfa: .word w_ms
+w_ms:
+    l32i a2, a9, 0          /* n */
+    addi a9, a9, 4          /* discard n */
+    l32r a3, .L_ms_tmp
+    s32i a2, a3, 0          /* save n across the call8 */
+    l32r a7, .L_c_save
+    s32i a8, a7, 0
+    s32i a9, a7, 4
+    s32i a10, a7, 8
+    s32i a11, a7, 12
+    s32i a12, a7, 16
+    s32i a13, a7, 20
+    s32i a14, a7, 24
+    s32i a15, a7, 28
+    call8 forth_ms
+    addi a2, a10, 0          /* now (ms) */
+    l32r a7, .L_c_save
+    l32i a8, a7, 0
+    l32i a9, a7, 4
+    l32i a10, a7, 8
+    l32i a11, a7, 12
+    l32i a12, a7, 16
+    l32i a13, a7, 20
+    l32i a14, a7, 24
+    l32i a15, a7, 28
+    l32r a3, .L_ms_tmp
+    l32i a4, a3, 0
+    add a2, a2, a4          /* wake_at = now + n */
+    l32r a3, .L_cur_task
+    l32i a3, a3, 0
+    s32i a2, a3, 0          /* cur_task->wake_at */
+    addi a10, a10, -4       /* push IP onto return stack */
+    s32i a8, a10, 0
+    s32i a10, a3, 20        /* cur_task->RSP */
+    s32i a9, a3, 16         /* cur_task->DSP */
+    j ms_sched_start
+
+/* Scheduler: a3 = now, a4 = scan task, a5 = earliest wake_at seen. */
+    .align 4
+ms_sched_start:
+    l32r a7, .L_c_save
+    s32i a8, a7, 0
+    s32i a9, a7, 4
+    s32i a10, a7, 8
+    s32i a11, a7, 12
+    s32i a12, a7, 16
+    s32i a13, a7, 20
+    s32i a14, a7, 24
+    s32i a15, a7, 28
+    call8 forth_ms
+    addi a3, a10, 0          /* now */
+    l32r a7, .L_c_save
+    l32i a8, a7, 0
+    l32i a9, a7, 4
+    l32i a10, a7, 8
+    l32i a11, a7, 12
+    l32i a12, a7, 16
+    l32i a13, a7, 20
+    l32i a14, a7, 24
+    l32i a15, a7, 28
+    l32r a4, .L_first_task
+    l32i a4, a4, 0
+    beqz a4, .Ldiag_bad_ip
+    l32i a5, a4, 0          /* first_wake = first_task->wake_at */
+ms_sched_loop:
+    l32i a2, a4, 0          /* task->wake_at */
+    sub a6, a3, a2          /* signed diff: handles 32-bit ms wrap */
+    bltz a6, .Lms_next      /* not time-ready */
+    l32i a6, a4, 4          /* *semaphore */
+    beqz a6, .Lms_load
+    l32i a6, a6, 0          /* *semaphore value */
+    bnez a6, .Lms_load
+    j .Lms_next
+.Lms_load:
+    l32r a6, .L_cur_task
+    s32i a4, a6, 0          /* cur_task = selected */
+    l32i a9, a4, 16         /* DSP = task->DSP */
+    l32i a10, a4, 20        /* RSP = task->RSP */
+    l32i a8, a10, 0         /* pop IP */
+    addi a10, a10, 4
+    j next
+.Lms_next:
+    l32i a2, a4, 0          /* task->wake_at */
+    blt a2, a5, .Lms_next_update
+    j .Lms_next_check
+.Lms_next_update:
+    addi a5, a2, 0          /* earliest wake_at */
+.Lms_next_check:
+    l32i a4, a4, 8          /* task = task->next_task */
+    beqz a4, .Lms_sleep
+    j ms_sched_loop
+.Lms_sleep:
+    /* No ready task: sleep until earliest wake_at, or 10 ms if that is
+       already in the past (all tasks semaphore-blocked). */
+    bgeu a3, a5, .Lms_sleep_10
+    sub a2, a5, a3          /* delay = first_wake - now */
+    j .Lms_sleep_call
+.Lms_sleep_10:
+    movi a2, 10
+.Lms_sleep_call:
+    l32r a7, .L_c_save
+    s32i a8, a7, 0
+    s32i a9, a7, 4
+    s32i a10, a7, 8
+    s32i a11, a7, 12
+    s32i a12, a7, 16
+    s32i a13, a7, 20
+    s32i a14, a7, 24
+    s32i a15, a7, 28
+    addi a10, a2, 0          /* callee a2 (delay) == kernel a10 */
+    call8 forth_sleep_ms
+    l32r a7, .L_c_save
+    l32i a8, a7, 0
+    l32i a9, a7, 4
+    l32i a10, a7, 8
+    l32i a11, a7, 12
+    l32i a12, a7, 16
+    l32i a13, a7, 20
+    l32i a14, a7, 24
+    l32i a15, a7, 28
+    j ms_sched_start
+
+/* CREATE-TASK ( xt -- task_addr ) allocate a 54-cell TCB from the pool.
+   xt must be a colon word CFA; initial IP = xt+4 pre-pushed onto RS. */
+    .align 4
+w_create_task_cfa: .word w_create_task
+w_create_task:
+    l32i a2, a9, 0          /* xt */
+    addi a9, a9, 4
+    l32i a4, a2, 0          /* code */
+    l32r a5, .L_docol
+    bne a4, a5, .Ldiag_bad_ip
+    l32r a3, .L_task_pool_next
+    l32i a3, a3, 0          /* base = pool_next */
+    l32r a5, .L_task_pool
+    addi a5, a5, 1728       /* pool_end */
+    bgeu a3, a5, .Ldiag_bad_ip
+    addi a5, a3, 216
+    l32r a6, .L_task_pool_next
+    s32i a5, a6, 0          /* pool_next += 216 */
+    movi a5, 0
+    s32i a5, a3, 0          /* wake_at */
+    s32i a5, a3, 4          /* *semaphore */
+    s32i a5, a3, 8          /* *next_task */
+    movi a5, 10
+    s32i a5, a3, 12         /* priority (default) */
+    addi a5, a3, 152
+    s32i a5, a3, 16         /* DSP = empty (base+152) */
+    /* RS (grows down): sentinel (task_done_body) at base+212, then
+       initial IP at base+208. load_context pops the initial IP (a10
+       becomes base+212); the top-level word's EXIT then pops the
+       sentinel, idling the finished task instead of halting. */
+    addi a5, a3, 212
+    l32r a6, .L_task_done_body
+    s32i a6, a5, 0
+    addi a5, a3, 208
+    addi a2, a2, 4          /* initial IP = xt+4 */
+    s32i a2, a5, 0          /* push IP onto RS */
+    s32i a5, a3, 20         /* RSP = base+208 */
+    addi a9, a9, -4
+    s32i a3, a9, 0          /* push task_addr */
+    j next
+
+/* ADD-TASK ( task_addr -- ) insert into first_task list, ascending priority. */
+    .align 4
+w_add_task_cfa: .word w_add_task
+w_add_task:
+    l32i a2, a9, 0          /* new task */
+    addi a9, a9, 4
+    l32r a3, .L_first_task
+    l32i a3, a3, 0          /* first_task */
+    beqz a3, .Ladd_head
+    l32i a4, a2, 12         /* new->priority */
+    l32i a5, a3, 12         /* first->priority */
+    bge a5, a4, .Ladd_head  /* first->priority >= new->priority */
+    addi a4, a3, 0          /* t = first_task */
+.Ladd_loop:
+    l32i a5, a4, 8          /* t->next_task */
+    beqz a5, .Ladd_insert
+    l32i a6, a5, 12         /* next->priority */
+    l32i a7, a2, 12         /* new->priority */
+    bge a6, a7, .Ladd_insert /* next->priority >= new->priority */
+    addi a4, a5, 0
+    j .Ladd_loop
+.Ladd_insert:
+    s32i a5, a2, 8          /* new->next_task = next */
+    s32i a2, a4, 8          /* t->next_task = new */
+    j next
+.Ladd_head:
+    s32i a3, a2, 8          /* new->next_task = first_task */
+    l32r a5, .L_first_task
+    s32i a2, a5, 0
     j next
 
 /* ---------- DO/LOOP: return stack top=index, +4=limit, +8=outer index ---------- */
@@ -1357,7 +1613,7 @@ find_hdr_match:
     ret
 find_table:
     l32r a14, .L_builtin_table
-    movi a4, 86
+    movi a4, 90
 find_table_loop:
     beqz a4, find_notfound
     l32i a5, a14, 4         /* entry len */
@@ -1642,6 +1898,10 @@ builtin_table:
     .word .Lbn_83, 5, w_depth_cfa, 1
     .word .Lbn_84, 4, w_pick_cfa, 1
     .word .Lbn_85, 6, w_cycles_cfa, 1
+    .word .Lbn_86, 3, w_msq_cfa, 1
+    .word .Lbn_87, 2, w_ms_cfa, 1
+    .word .Lbn_88, 11, w_create_task_cfa, 1
+    .word .Lbn_89, 8, w_add_task_cfa, 1
     .align 4
     .align 4
 .Lbn_0: .ascii "DUP"
@@ -1815,6 +2075,14 @@ builtin_table:
 .Lbn_84: .ascii "PICK"
     .align 4
 .Lbn_85: .ascii "CYCLES"
+    .align 4
+.Lbn_86: .ascii "MS?"
+    .align 4
+.Lbn_87: .ascii "MS"
+    .align 4
+.Lbn_88: .ascii "CREATE-TASK"
+    .align 4
+.Lbn_89: .ascii "ADD-TASK"
 
 
 /* ---------- QUIT: assembly colon loop (avoids self-reference) ---------- */
@@ -1827,6 +2095,15 @@ w_quit:
                                the offset at w_quit+12, so a8 becomes
                                w_quit+16; -12 lands on w_quit+4 (INTERPRET).
                                branch never touches the return stack. */
+
+/* task_done_body: idle loop for a finished task (literal 1000; MS; branch
+   back to the literal cell), entered via the CREATE-TASK sentinel. */
+    .align 4
+task_done_body: .word w_literal_cfa
+    .word 1000
+    .word w_ms_cfa
+    .word w_branch_cfa
+    .word -20              /* a8 becomes +20 after fetching offset; -20 lands on +0 (literal CFA entry) */
 
 /* ---------- cold entry: flat call0 ABI, base window (no entry/retw) ---------- */
     .align 4
@@ -1844,6 +2121,28 @@ forth_run:
     movi a11, 0
     movi a12, 0             /* LATEST=0: user chain empty; builtins via builtin_table */
     l32r a13, .L_dict_start
+    /* Main task TCB: first pool slot, DSP/RSP = global stacks (preserves
+       the existing 46 checks), priority 10 (tasks added later run first). */
+    l32r a3, .L_task_pool
+    l32r a4, .L_task_pool_next
+    s32i a3, a4, 0          /* pool_next = task_pool */
+    addi a3, a3, 216
+    s32i a3, a4, 0          /* pool_next += 216 */
+    addi a3, a3, -216       /* base = task_pool */
+    movi a5, 0
+    s32i a5, a3, 0          /* wake_at */
+    s32i a5, a3, 4          /* *semaphore */
+    s32i a5, a3, 8          /* *next_task */
+    movi a5, 10
+    s32i a5, a3, 12         /* priority */
+    l32r a5, .L_ds_top
+    s32i a5, a3, 16         /* DSP = global ds_top */
+    l32r a5, .L_rs_top
+    s32i a5, a3, 20         /* RSP = global rs_top */
+    l32r a4, .L_first_task
+    s32i a3, a4, 0
+    l32r a4, .L_cur_task
+    s32i a3, a4, 0
     /* Sentinel return: if QUIT ever EXITs, EXIT pops sentinel_body into IP;
        NEXT fetches w_return_cfa (CFA) then forth_run_return, which re-enters
        forth_run (a0 is clobbered by call0, so ret is not safe here). */
@@ -1891,6 +2190,12 @@ forth_run_return:
 .L_diag_base:     .word diag_base
 .L_word_ret:      .word word_ret
 .L_c_save:       .word c_save
+.L_first_task:   .word first_task
+.L_cur_task:     .word cur_task
+.L_task_pool:    .word task_pool
+.L_task_pool_next: .word task_pool_next
+.L_ms_tmp:       .word ms_tmp
+.L_task_done_body: .word task_done_body
 
     .section .bss
     .align 4
@@ -1906,3 +2211,8 @@ boot_active: .space 4
 diag_base: .space 80             /* a0..a15 (64) + PS (64) + flag (68) + entry_PS (76) */
 word_ret:  .space 4             /* saved a0 for word_uart's nested key_sub calls */
 c_save:    .space 32            /* a8-a15 save area around call8 */
+first_task: .space 4           /* head of priority-sorted TCB list */
+cur_task:   .space 4           /* currently executing TCB */
+task_pool:  .space 1728        /* 8 TCBs x 54 cells (216 bytes) */
+task_pool_next: .space 4       /* bump allocator */
+ms_tmp:     .space 4           /* saved n across MS's call8 */

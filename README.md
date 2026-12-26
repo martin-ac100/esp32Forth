@@ -6,16 +6,20 @@ Xtensa assembly in IRAM; Forth itself is written in Forth (bootstrap), and C
 is used only for FreeRTOS/UART plumbing.
 
 Status: the headless QEMU test battery passes **46/46 checks** plus five
-needles (`42`, `-7`, `123`, `32`, `hello`).
+needles (`42`, `-7`, `123`, `32`, `hello`). Cooperative Forth multitasking
+(`MS`/`MS?`/`CREATE-TASK`/`ADD-TASK`) is implemented and verified manually
+in QEMU (two `10 MS` tasks advancing counters 21 → 42 across two 200 ms
+sleeps, semaphore gating, `PAUSE` inside `DO`/`LOOP`); there is no
+dedicated multitasking test battery yet.
 
 ## Layout
 
 | Path | Purpose |
 |---|---|
-| `firmware/main/kernel.S` | The whole Forth kernel (1908 lines): dispatch, primitives, interpreter, dictionary search, DIAG guards. |
+| `firmware/main/kernel.S` | The whole Forth kernel (2218 lines): dispatch, primitives, interpreter, dictionary search, DIAG guards, cooperative multitasking scheduler. |
 | `firmware/main/app_main.c` | FreeRTOS task creation; embeds `bootstrap.fs`, calls `forth_set_bootstrap`. |
-| `firmware/main/uart_rx.c` / `uart_rx.h` / `ringbuf.h` | UART RX task feeding a 256-byte power-of-two ring buffer; binary semaphore wake-up for `KEY`. |
-| `firmware/forth/bootstrap.fs` | Boot-compiled Forth definitions (1066 bytes): `CREATE`, `VARIABLE`, `CONSTANT`, `IF`/`ELSE`/`THEN`, `DO`/`LOOP`/`+LOOP`, `NEGATE`, `U.`/`.`, `MIN`/`MAX`, … |
+| `firmware/main/uart_rx.c` / `uart_rx.h` / `ringbuf.h` | UART RX task feeding a 256-byte power-of-two ring buffer; binary semaphore wake-up for `KEY`. Echoes each accepted byte back on TX so REPL input is visible. Also `forth_ms()`/`forth_sleep_ms()` for the Forth scheduler. |
+| `firmware/forth/bootstrap.fs` | Boot-compiled Forth definitions (1171 bytes): `CREATE`, `VARIABLE`, `CONSTANT`, `IF`/`ELSE`/`THEN`, `DO`/`LOOP`/`+LOOP`, `NEGATE`, `U.`/`.`, `MIN`/`MAX`, `PAUSE`, `SET-PRIORITY`, `SET-SEM`, … |
 | `firmware/forth/tests.fs` | 65-line UART test battery: 46 checks that each emit `1`/`0`, plus needle prints. |
 | `firmware/forth/bench.fs` | §7 benchmark: `BENCH` loop timed with `CYCLES`. |
 | `firmware/run_qemu_test.py` | Direct `qemu-system-xtensa` driver (bypasses `idf.py`, which is broken on this host). |
@@ -209,6 +213,43 @@ w_cycles:                    /* CYCLES ( -- n ) hardware cycle counter (ccount) 
     addi a9, a9, -4
     s32i a2, a9, 0
     j next
+```
+
+## Cooperative multitasking
+
+Implemented from `../forth_cooperative_multitasking_specification.md`,
+adapted to this kernel's register/stack conventions. Tasks are colon-word
+execution contexts sharing one dictionary (`STATE`/`LATEST`/`HERE` stay
+shared); only IP, DSP, and RSP switch, and switches happen only at
+dispatch boundaries inside `MS` — never inside a `call8` C call.
+
+| Word | Stack effect | Description |
+|---|---|---|
+| `MS?` | `( -- ms )` | Monotonic milliseconds (FreeRTOS tick counter, 10 ms resolution at `CONFIG_FREERTOS_HZ=100`). |
+| `MS` | `( n -- )` | Suspend the current task for `n` ms, save its context, and run the scheduler: scan the priority-sorted task list (lower value = higher priority), pick the first time- and semaphore-ready task, or sleep until the earliest `wake_at`. |
+| `CREATE-TASK` | `( xt -- task_addr )` | Allocate a 54-cell TCB from an 8-slot pool (216 bytes each); `xt` must be a colon word CFA — its first body cell (`xt+4`) is pre-pushed onto the private RS, with a `task_done` sentinel beneath it so a finished task idles instead of halting. |
+| `ADD-TASK` | `( task_addr -- )` | Insert into the `first_task` list, maintaining ascending `priority` order. |
+| `PAUSE` | `( -- )` | `0 MS`. |
+| `SET-PRIORITY` | `( task prio -- )` | Set TCB field `+3` (bytes `+12`). |
+| `SET-SEM` | `( task sem_addr -- )` | Set TCB field `+1` (bytes `+4`); a task runs only if `*sem_addr != 0`. |
+
+TCB layout (cells): `+0 wake_at`, `+1 *semaphore`, `+2 *next_task`,
+`+3 priority`, `+4 DSP`, `+5 RSP`, `+6..+37` private data stack (32 cells),
+`+38..+53` private return stack (16 cells). Stacks grow down; empty DS =
+`TCB+152`, empty RS = `TCB+216`. The `NEXT` DIAG guards accept either the
+global stacks or the current task's private buffers. The main task uses the
+global stacks so the existing 46 checks are unaffected. `CREATE-TASK`
+defaults to `priority 10`; obtain a CFA without executing via a colon
+helper, e.g. `: GET-CFA WORD FIND DROP ;`, then
+`GET-CFA INC-A CREATE-TASK DUP 1 SET-PRIORITY ADD-TASK`.
+
+```forth
+VARIABLE CNT-A
+: INC-A 100 0 DO CNT-A @ 1+ CNT-A ! 10 MS LOOP ;
+: GET-CFA WORD FIND DROP ;
+GET-CFA INC-A CREATE-TASK DUP 1 SET-PRIORITY ADD-TASK
+200 MS
+CNT-A @ . CR
 ```
 
 ## Build and test
