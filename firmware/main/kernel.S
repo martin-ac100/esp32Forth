@@ -1,4 +1,4 @@
-/* DTC Forth kernel — indirect-threaded starter (see threading-comparison.md §12).
+/* ITC Forth kernel — indirect-threaded starter (see threading-comparison.md §12).
    Registers: a8=IP, a9=data SP (points at TOS), a10=return SP,
               a11=STATE, a12=LATEST, a13=HERE; a2-a7 scratch.
    Body cells hold CFA addresses; CFA cells hold code addresses.

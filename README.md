@@ -1,4 +1,4 @@
-# DTC Forth — ESP32 Classic (Xtensa LX6)
+# ITC Forth — ESP32 Classic (Xtensa LX6)
 
 An indirect-threaded Forth implementation for the **ESP32 classic** (Xtensa
 LX6), built with **ESP-IDF v6.1**. The threaded interpreter lives entirely in

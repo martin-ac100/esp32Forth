@@ -38,7 +38,7 @@ void app_main(void)
     uart_rx_init();
     forth_set_bootstrap(_binary_bootstrap_fs_start,
                         _binary_bootstrap_fs_start + bootstrap_fs_length);
-    ESP_LOGI(TAG, "DTC Forth Phase 3: bootstrap (%lu bytes, UART %d @ %d)",
+    ESP_LOGI(TAG, "ITC Forth Phase 3: bootstrap (%lu bytes, UART %d @ %d)",
              (unsigned long)bootstrap_fs_length,
              CONFIG_FORTH_UART_PORT, CONFIG_FORTH_UART_BAUD);
     xTaskCreatePinnedToCore(forth_task, "forth", 16384, NULL, 5, NULL, 0);
